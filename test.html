@@ -1,6 +1,6 @@
 <!DOCTYPE html><meta charset="utf-8"><title>Tests</title><pre id="o">läuft …</pre>
 <script type="module">
-import { parseSteps, shiftDay, total, fromOff, clean, esc, num } from './logic.js';
+import { parseSteps, parseHealth, report, nextRange, shiftDay, total, fromOff, clean, esc, num } from './logic.js';
 import basics from './basics.js';
 const eq = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw Error(`${JSON.stringify(a)} statt ${JSON.stringify(b)}`); };
 try {
@@ -10,11 +10,21 @@ try {
   eq(total([{ kcal: 200, p: 10, c: 4, f: 2, g: 50 }, { kcal: 100, p: 0, c: 0, f: 0, g: 100 }]), { kcal: 200, p: 5, c: 2, f: 1 });
   eq(fromOff({ code: 1, product_name: 'A', brands: ['xx:B'], nutriments: { energy_100g: 418.4 } }), { name: 'A, B', code: '1', kcal: 100, p: 0, c: 0, f: 0, g: 100 });
   eq(fromOff({ product_name: 'A' }).kcal, null);
+  eq(fromOff({ product_name: 'A', serving_quantity: 25 }).piece, 25);
+  eq(parseHealth('2026-12-25 500\n2026-12-26 9.123\n2026-12-27 8432,4\n2026-12-28 5', '2026-12-27'), { '2026-12-26': 9123, '2026-12-27': 8432 });
+  eq([parseHealth('8432', '2026-12-27'), parseHealth('Hallo', '2026-12-27'), parseHealth('', '2026-12-27')], [{ '2026-12-27': 8432 }, null, null]);
+  const R = report({ weights: { '2026-12-30': 80, '2027-01-01': 81 }, days: { '2026-12-31': { steps: 100, sport: [{ name: 'Push' }] } } }, '2026-12-30', '2027-01-01');
+  eq([R.rows.length, R.kg, R.steps, R.sport, R.rows[1]], [3, 80.5, 100, 1, { key: '2026-12-31', kg: 0, steps: 100, sport: ['Push'] }]);
+  eq(nextRange(undefined, '2026-12-30'), { from: '2026-12-23', to: '2026-12-29' });
+  eq(nextRange({ from: '2026-12-16', to: '2026-12-22' }, '2026-12-30'), { from: '2026-12-23', to: '2026-12-29' });
+  eq(nextRange({ from: '2026-12-23', to: '2026-12-29' }, '2026-12-30'), { from: '2026-12-23', to: '2026-12-29' });
   eq(num('82,5'), 82.5);
   eq(esc('<b a="1">'), '&#60;b a=&#34;1&#34;&#62;');
-  const s = clean({ goals: { kcal: '2000' }, days: { '2026-01-01': { food: [{ id: 'x', name: 'A', kcal: '<img>', g: 5, meal: 9 }], water: -1 }, böse: {} }, weights: { '2026-01-01': 80 } });
+  const s = clean({ goals: { kcal: '2000' }, days: { '2026-01-01': { food: [{ id: 'x', name: 'A', kcal: '<img>', g: 5, meal: 9, piece: 25, pcs: true }], water: -1 }, böse: {} }, weights: { '2026-01-01': 80 } });
   eq([s.goals.kcal, Object.keys(s.days), s.days['2026-01-01'].food[0].kcal, s.days['2026-01-01'].food[0].meal, s.days['2026-01-01'].water], [2000, ['2026-01-01'], 0, 3, 0]);
   eq(clean(JSON.parse(JSON.stringify(s))), s);
+  eq([s.days['2026-01-01'].food[0].pcs, clean({ goals: {}, days: {}, foods: [{ name: 'B', pcs: true }] }).foods[0].pcs], [true, false]);
+  eq(clean({ goals: {}, days: {}, report: { from: '2026-01-01', to: '<b>' } }).report, undefined);
   let bad = 0; for (const x of [null, [], {}, 'a']) try { clean(x); } catch { bad++; } eq(bad, 4);
   // Kalorien der Grundlebensmittel müssen grob zu den Makros passen (Alkohol und Ballaststoffe ausgenommen)
   eq(basics.filter(b => [b.kcal, b.p, b.c, b.f, b.g].some(Number.isNaN)), []);

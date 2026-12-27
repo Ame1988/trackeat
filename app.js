@@ -1,4 +1,4 @@
-import { uid, esc, num, parseSteps, dayKey, toDate, shiftDay, total, stepKcal, fromOff, clean } from './logic.js';
+import { uid, esc, num, parseHealth, report, nextRange, dayKey, toDate, shiftDay, total, stepKcal, fromOff, clean } from './logic.js';
 import basics from './basics.js';
 
 const $ = s => document.querySelector(s);
@@ -22,7 +22,7 @@ function load() {
     return empty();
   }
 }
-let S = load(), today = dayKey(), day = today, tab = 'today', range = 90;
+let S = load(), today = dayKey(), day = today, tab = 'today', range = 90, rep = nextRange(S.report, today);
 const dayOf = key => S.days[key] || { food: [], water: 0, steps: 0, sport: [] };
 const edit = key => S.days[key] ||= dayOf(key);
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
@@ -52,6 +52,7 @@ function toast(msg, undo) {
 }
 
 // ---------- Ansichten ----------
+const qty = x => x.pcs ? `${fmt(x.g / x.piece, 2)} Stück, ${fmt(x.g)} g` : `${fmt(x.g, 1)} g`;
 const bar = (v, goal) => `<div class="bar" aria-hidden="true"><i style="width:${goal ? Math.min(100, v / goal * 100) : 0}%"></i></div>`;
 const lastWeight = key => S.weights[Object.keys(S.weights).filter(k => k <= key).sort().pop()];
 
@@ -70,15 +71,15 @@ function viewToday() {
     const items = d.food.filter(x => x.meal === i);
     return `<section><div class="head"><div><h2>${m}</h2>${items.length ? `<small>${fmt(total(items).kcal)} kcal</small>` : ''}</div>
       <button class="plus" data-act="add" data-meal="${i}" aria-label="${m}: Essen eintragen">+</button></div>
-      ${items.map(x => `<button class="row" data-act="entry" data-id="${esc(x.id)}"><span>${esc(x.name)}<small>${fmt(x.g, 1)} g</small></span><b>${fmt(total([x]).kcal)} kcal</b></button>`).join('')}
+      ${items.map(x => `<button class="row" data-act="entry" data-id="${esc(x.id)}"><span>${esc(x.name)}<small>${qty(x)}</small></span><b>${fmt(total([x]).kcal)} kcal</b></button>`).join('')}
       ${items.length > 1 ? `<button class="link" data-act="saveMeal" data-meal="${i}">Als eigene Mahlzeit speichern</button>` : ''}</section>`;
   }).join('')}
   <section><div class="head"><h2>Wasser</h2><b>${fmt(d.water / 1000, 2)}${G.water ? ` / ${fmt(G.water / 1000, 2)}` : ''} l</b></div>${G.water ? bar(d.water, G.water) : ''}
     <div class="acts"><button class="btn" data-act="water" data-n="-250" ${d.water ? '' : 'disabled'} aria-label="250 ml abziehen">− 250</button><button class="btn" data-act="water" data-n="250">+ 250 ml</button><button class="btn" data-act="water" data-n="500">+ 500 ml</button></div></section>
   <section><div class="head"><h2>Schritte</h2><b>${fmt(d.steps)}${G.steps ? ` / ${fmt(G.steps)}` : ''}</b></div>${G.steps ? bar(d.steps, G.steps) : ''}
-    <div class="acts">${day === today ? '<a class="btn" href="shortcuts://run-shortcut?name=Schritte">Aus Health holen</a><button class="btn" data-act="paste">Einfügen</button>' : ''}<button class="btn" data-act="steps">Eintippen</button></div></section>
-  <section><div class="head"><h2>Sport</h2><button class="plus" data-act="sport" aria-label="Sport eintragen">+</button></div>
-    ${d.sport.map(x => `<div class="row"><span>${esc(x.name)}<small>${fmt(x.kcal)} kcal</small></span><button class="link" data-act="delSport" data-id="${esc(x.id)}" aria-label="${esc(x.name)} löschen">Löschen</button></div>`).join('')}
+    <div class="acts"><a class="btn" href="shortcuts://run-shortcut?name=Schritte">Aus Health holen</a><button class="btn" data-act="paste">Einfügen</button><button class="btn" data-act="steps">Eintippen</button></div><div class="acts"><button class="link" data-act="help">Kurzbefehl noch nicht installiert?</button></div></section>
+  <section><div class="head"><h2>Training</h2><button class="plus" data-act="sport" aria-label="Training eintragen">+</button></div>
+    ${d.sport.map(x => `<div class="row"><span>${esc(x.name)}${x.kcal ? `<small>${fmt(x.kcal)} kcal</small>` : ''}</span><button class="link" data-act="delSport" data-id="${esc(x.id)}" aria-label="${esc(x.name)} löschen">Löschen</button></div>`).join('')}
     ${burned ? `<small>Rund ${fmt(burned)} kcal durch Bewegung verbrannt. Zählt nicht zum Tagesbudget.</small>` : ''}
     ${d.steps && !w ? '<small>Trage dein Gewicht ein, dann schätzt die App den Verbrauch deiner Schritte.</small>' : ''}</section></div>`;
 }
@@ -120,11 +121,33 @@ function drawChart() {
   };
 }
 
+const wd = key => nice(key, { weekday: 'short', day: '2-digit', month: '2-digit' });
+function viewCoach() {
+  const r = report(S, rep.from, rep.to), noKg = r.rows.filter(x => !x.kg).length, noSteps = r.rows.filter(x => !x.steps).length;
+  const miss = [noKg && `Gewicht an ${noKg}`, noSteps && `Schritte an ${noSteps}`].filter(Boolean).join(', ');
+  return `<header class="band"><h1>Coaching</h1><p>${nice(rep.from)} bis ${nice(rep.to)}</p></header><div class="wrap">
+  <div class="macros"><div><small>Ø Gewicht</small><b>${r.kg ? kg(r.kg) + ' kg' : '–'}</b></div><div><small>Ø Schritte</small><b>${r.steps ? fmt(r.steps) : '–'}</b></div><div><small>Trainings</small><b>${r.sport}</b></div></div>
+  <section><h2>Zeitraum</h2><form data-form="range"><div class="two"><label>Von<input id="from" name="from" type="date" required max="${today}" value="${rep.from}"></label><label>Bis<input id="to" name="to" type="date" required max="${today}" value="${rep.to}"></label></div></form>
+    <div class="acts"><button class="btn" data-act="week" data-n="-7">‹ Woche zurück</button><button class="btn" data-act="week" data-n="7" ${shiftDay(rep.to, 7) > today ? 'disabled' : ''}>Woche vor ›</button></div></section>
+  <section><h2>Tage</h2><p class="dim">Tippe auf einen Tag, um ihn zu ergänzen.</p><table><thead><tr><th scope="col">Tag</th><th scope="col">Gewicht</th><th scope="col">Schritte</th><th scope="col">Training</th></tr></thead><tbody>
+    ${r.rows.map(x => `<tr><th scope="row"><button class="link" data-act="editDay" data-id="${x.key}">${wd(x.key)}</button></th><td>${x.kg ? kg(x.kg) : '–'}</td><td>${x.steps ? fmt(x.steps) : '–'}</td><td>${esc(x.sport.join(', ')) || '–'}</td></tr>`).join('')}</tbody></table></section>
+  <section><h2>An deinen Coach senden</h2>${miss ? `<p class="dim">Noch offen: ${miss} ${noKg + noSteps === 1 ? 'Tag' : 'Tagen'}.</p>` : ''}
+    <pre id="msg">${esc(message(r))}</pre><div class="acts"><button class="btn main" data-act="share">Als Nachricht teilen</button><button class="btn" data-act="copy">Text kopieren</button></div></section></div>`;
+}
+const message = r => [`Check-in ${nice(rep.from)} bis ${nice(rep.to)}`, '',
+  ...r.rows.map(x => `${wd(x.key)}: ${x.kg ? kg(x.kg) + ' kg' : 'Gewicht –'} | ${x.steps ? fmt(x.steps) + ' Schritte' : 'Schritte –'} | ${x.sport.length ? 'Training: ' + x.sport.join(', ') : 'kein Training'}`), '',
+  r.kg && `Ø Gewicht: ${kg(r.kg)} kg`, r.steps && `Ø Schritte: ${fmt(r.steps)}`, `Trainingseinheiten: ${r.sport}`].filter(x => x !== 0).join('\n');
+function setRange(from, to) {
+  rep = { from, to };
+  // Nur einen aktuellen Zeitraum merken, nicht das Nachschlagen alter Wochen
+  shiftDay(to, 7) > today ? mutate(() => { S.report = rep; }) : render();
+}
+
 function viewMore() {
   const G = S.goals, saved = [...S.meals.map(m => ({ ...m, kind: 'meals', sub: `Mahlzeit, ${fmt(total(m.items).kcal)} kcal` })), ...S.foods.map(f => ({ ...f, kind: 'foods', sub: `${fmt(f.kcal)} kcal pro 100 g` }))];
   return `<header class="band"><h1>Einstellungen</h1></header><div class="wrap">
   <section><h2>Deine Ziele</h2>${goalForm()}</section>
-  <section><h2>Schritte aus Apple Health</h2><p class="dim">Einmal einen Kurzbefehl einrichten, danach reichen zwei Tipps.</p><div class="acts"><button class="btn" data-act="help">Anleitung zeigen</button></div></section>
+  <section><h2>Schritte aus Apple Health</h2><p class="dim">Einmal den fertigen Kurzbefehl laden. Er überträgt die Schritte der letzten zwei Wochen.</p><div class="acts"><button class="btn" data-act="help">Anleitung zeigen</button></div></section>
   <section><h2>Eigene Lebensmittel und Mahlzeiten</h2>${saved.map(x => `<div class="row"><span>${esc(x.name)}<small>${x.sub}</small></span><button class="link" data-act="delSaved" data-kind="${x.kind}" data-id="${esc(x.id)}" aria-label="${esc(x.name)} löschen">Löschen</button></div>`).join('') || '<p class="dim">Noch nichts gespeichert.</p>'}</section>
   <section><h2>Sicherung</h2><p class="dim">Deine Einträge liegen nur auf diesem Gerät. Sichere sie regelmäßig, zum Beispiel in „Dateien“. Letzte Sicherung: ${S.backup ? nice(S.backup) : 'noch keine'}.</p>
     <div class="acts"><button class="btn main" data-act="export">Sichern</button><button class="btn" data-act="import">Wiederherstellen</button></div><input id="file" type="file" accept=".json,application/json" hidden></section>
@@ -144,7 +167,7 @@ function render() {
     return;
   }
   $('#tabs').hidden = false;
-  $('#main').innerHTML = { today: viewToday, weight: viewWeight, more: viewMore }[tab]();
+  $('#main').innerHTML = { today: viewToday, weight: viewWeight, coach: viewCoach, more: viewMore }[tab]();
   for (const b of document.querySelectorAll('#tabs button')) b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   drawChart();
 }
@@ -210,24 +233,38 @@ async function searchOnline() {
   } catch { if (v === view) showHits('Die Produktsuche ist gerade nicht erreichbar. Prüfe deine Internetverbindung.'); }
 }
 
-function sheetAmount(food, id) {
-  picked = food; entryId = id;
-  sheet(food.name, `<form data-form="amount"><label>Menge in g oder ml<input name="g" required ${DEC} value="${String(food.g).replace('.', ',')}"></label>
-    <div id="sum"></div><div class="acts">${id ? '<button type="button" class="btn" data-act="delEntry">Löschen</button>' : ''}<button class="btn main">${id ? 'Speichern' : 'Eintragen'}</button></div></form>
+function sheetAmount(x, id) {
+  const piece = x.piece || basics.find(b => b.name === x.name)?.piece;
+  // Kennt die App ein Stückgewicht und gab es noch keine Wahl, startet sie mit einem Stück
+  const auto = !id && x.pcs == null && piece;
+  picked = { ...x, piece, pcs: !!(x.pcs || auto), g: auto ? piece : x.g }; entryId = id;
+  sheet(x.name, `<div class="seg" role="group" aria-label="Einheit"><button data-act="unit" data-u="1">Stück</button><button data-act="unit" data-u="">Gramm / ml</button></div>
+    <form data-form="amount"><div id="fields"></div><div id="sum"></div><div class="acts">${id ? '<button type="button" class="btn" data-act="delEntry">Löschen</button>' : ''}<button class="btn main">${id ? 'Speichern' : 'Eintragen'}</button></div></form>
     ${id ? '' : '<div class="acts"><button class="link" data-act="fix">Nährwerte stimmen nicht? Korrigieren</button></div>'}`);
-  const inp = $('#sheet [name=g]');
-  inp.oninput = () => {
-    const t = total([{ ...food, g: num(inp.value) || 0 }]);
-    $('#sum').innerHTML = `<div class="big">${fmt(t.kcal)} <span>kcal</span></div><p class="dim">${fmt(t.p, 1)} g Eiweiß, ${fmt(t.c, 1)} g Kohlenhydrate, ${fmt(t.f, 1)} g Fett</p>`;
+  amountFields();
+}
+function amountFields() {
+  const { pcs, piece, g } = picked, val = n => String(Math.round(n * 100) / 100).replace('.', ',');
+  for (const b of document.querySelectorAll('#sheet .seg button')) b.setAttribute('aria-pressed', !!b.dataset.u === pcs);
+  $('#fields').innerHTML = pcs
+    ? `<div class="two"><label>Anzahl<input name="n" required ${DEC} value="${piece ? val(g / piece) : 1}"></label><label>Gewicht pro Stück (g)<input name="piece" required ${DEC} value="${piece ? val(piece) : ''}" placeholder="siehe Packung"></label></div>`
+    : `<label>Menge in g oder ml<input name="g" required ${DEC} value="${val(g)}"></label>`;
+  const show = () => {
+    const f = n => num($(`#fields [name=${n}]`).value) || 0;
+    if (picked.pcs) { picked.piece = f('piece'); picked.g = f('n') * picked.piece; } else picked.g = f('g');
+    const t = total([picked]);
+    $('#sum').innerHTML = `<div class="big">${fmt(t.kcal)} <span>kcal</span></div><p class="dim">${picked.pcs ? fmt(picked.g, 1) + ' g: ' : ''}${fmt(t.p, 1)} g Eiweiß, ${fmt(t.c, 1)} g Kohlenhydrate, ${fmt(t.f, 1)} g Fett</p>`;
   };
-  inp.oninput();
-  inp.focus(); inp.select();
+  $('#fields').oninput = show;
+  show();
+  const first = $(pcs && !piece ? '#fields [name=piece]' : '#fields input');
+  first.focus(); first.select();
 }
 function sheetFood(x = {}, note = '') {
   picked = x;
   const f = (k, l, a) => `<label>${l}<input name="${k}" ${a} value="${x[k] == null ? '' : esc(String(x[k]).replace('.', ','))}"></label>`;
   sheet('Eigenes Lebensmittel', `${note ? `<p class="dim">${note}</p>` : ''}<form data-form="food">${f('name', 'Name', 'required maxlength="80" autocomplete="off"')}<h3>Nährwerte pro 100 g oder ml</h3>
-    <div class="two">${f('kcal', 'Kalorien (kcal)', DEC + ' required')}${f('p', 'Eiweiß (g)', DEC)}${f('c', 'Kohlenhydrate (g)', DEC)}${f('f', 'Fett (g)', DEC)}</div><div class="acts"><button class="btn main">Speichern und Menge wählen</button></div></form>`);
+    <div class="two">${f('kcal', 'Kalorien (kcal)', DEC + ' required')}${f('p', 'Eiweiß (g)', DEC)}${f('c', 'Kohlenhydrate (g)', DEC)}${f('f', 'Fett (g)', DEC)}</div>${f('piece', 'Gewicht pro Stück oder Scheibe in g (optional)', DEC)}<div class="acts"><button class="btn main">Speichern und Menge wählen</button></div></form>`);
 }
 
 let zxing;
@@ -285,6 +322,8 @@ async function lookup(code) {
 const ask = (title, form, fields, btn = 'Speichern') => { sheet(title, `<form data-form="${form}">${fields}<div class="acts"><button class="btn main">${btn}</button></div></form>`); $('#sheet input').focus(); };
 const close = () => $('#sheet').close();
 const without = (a, id) => a.filter(x => x.id !== id);
+const okKg = v => v >= 20 && v <= 400;
+const copy = async t => { try { await navigator.clipboard.writeText(t); toast('Kopiert'); } catch { toast('Kopieren hat nicht geklappt.'); } };
 const setSteps = n => mutate(() => { edit(day).steps = n; }, 'Schritte gespeichert');
 
 const acts = {
@@ -305,6 +344,7 @@ const acts = {
     mutate(() => edit(day).food.push(...x.items.map(i => ({ ...i, id: uid(), meal }))), `${x.name} eingetragen`);
   },
   entry: d => { const x = dayOf(day).food.find(f => f.id === d.id); meal = x.meal; sheetAmount(x, x.id); },
+  unit: d => { picked.pcs = !!d.u; if (!picked.pcs && !picked.g) picked.g = 100; amountFields(); },
   delEntry: () => { close(); mutate(() => { edit(day).food = without(edit(day).food, entryId); }, 'Eintrag gelöscht'); },
   saveMeal: d => { meal = +d.meal; ask('Eigene Mahlzeit', 'meal', '<label>Name<input name="name" required maxlength="80" autocomplete="off" placeholder="z. B. Mein Müsli"></label>'); },
   water: d => mutate(() => { edit(day).water = Math.max(0, dayOf(day).water + +d.n); }),
@@ -312,15 +352,33 @@ const acts = {
   paste: async () => {
     let t;
     try { t = await navigator.clipboard.readText(); } catch { return toast('Kein Zugriff auf die Zwischenablage. Nutze „Eintippen“.'); }
-    const n = parseSteps(t);
-    n <= 200000 ? setSteps(n) : toast('In der Zwischenablage steht keine Schrittzahl. Tippe zuerst auf „Aus Health holen“.');
+    const got = parseHealth(t, today), n = got && Object.keys(got).length;
+    if (!n) return toast('In der Zwischenablage stehen keine Schritte. Tippe zuerst auf „Aus Health holen“.');
+    mutate(() => { for (const k in got) edit(k).steps = got[k]; }, n > 1 ? `Schritte für ${n} Tage übernommen` : 'Schritte gespeichert');
   },
-  help: () => sheet('Kurzbefehl einrichten', `<ol><li>Öffne auf dem iPhone die App „Kurzbefehle“ und tippe auf +.</li><li>Nenne den Kurzbefehl genau <b>Schritte</b>.</li>
-    <li>Suche nach „Health“ und füge die Aktion zum Suchen von Health-Messungen hinzu. Typ: Schritte. Startdatum: ist heute. Gruppieren nach: Tag.</li>
-    <li>Füge „Statistik berechnen“ hinzu und wähle Summe.</li><li>Füge „In Zwischenablage kopieren“ hinzu.</li><li>Starte ihn einmal und erlaube den Zugriff auf Health.</li></ol>
-    <p>Danach in Trackeat: „Aus Health holen“, zurück zur App, „Einfügen“.</p><p class="dim" style="margin-top:10px">Vergleiche die Zahl beim ersten Mal mit Health. Mit einer Apple Watch können Schritte ohne die Gruppierung doppelt gezählt werden. Die Aktionen heißen je nach iOS-Version etwas anders.</p>`),
-  sport: () => ask('Sport', 'sport', `<label>Was hast du gemacht?<input name="name" required maxlength="80" autocomplete="off"></label><label>Verbrannte Kalorien (kcal)<input name="kcal" required ${INT}></label>`),
-  delSport: d => mutate(() => { edit(day).sport = without(edit(day).sport, d.id); }, 'Sport gelöscht'),
+  help: () => {
+    const url = new URL('Schritte.shortcut', location.href).href;
+    sheet('Schritte aus Health', `<ol><li>Lade den fertigen Kurzbefehl. Er öffnet sich in Safari, dort auf „Laden“ tippen.</li>
+      <li>Tippe in Safari auf das Download-Symbol und dann auf „Schritte“. Die App Kurzbefehle öffnet sich, dort „Kurzbefehl hinzufügen“ wählen.</li>
+      <li>Starte ihn einmal und erlaube den Zugriff auf Health und die Zwischenablage.</li></ol>
+      <div class="acts"><a class="btn main" href="x-safari-${esc(url)}">Kurzbefehl laden</a><button class="btn" data-act="copyUrl">Adresse kopieren</button></div>
+      <p class="dim" style="margin-top:14px">Falls sich nichts öffnet, kopiere die Adresse und füge sie in Safari ein. Der Kurzbefehl muss „Schritte“ heißen.</p>
+      <h3>Danach jedes Mal</h3><p>„Aus Health holen“ antippen, zurück zu Trackeat, „Einfügen“ antippen. Alle Tage der letzten zwei Wochen werden übernommen und überschreiben von Hand eingetippte Schritte.</p>`);
+  },
+  copyUrl: () => copy(new URL('Schritte.shortcut', location.href).href),
+  copy: () => copy($('#msg').textContent),
+  share: async () => {
+    if (!navigator.share) return copy($('#msg').textContent);
+    try { await navigator.share({ text: $('#msg').textContent }); } catch (e) { if (e.name !== 'AbortError') toast('Teilen hat nicht geklappt. Nutze „Text kopieren“.'); }
+  },
+  week: d => setRange(shiftDay(rep.from, +d.n), shiftDay(rep.to, +d.n)),
+  editDay: d => {
+    const x = dayOf(d.id), v = S.weights[d.id];
+    ask(wd(d.id), 'dayfix', `<input type="hidden" name="key" value="${d.id}"><div class="two"><label>Gewicht in kg<input name="kg" ${DEC} value="${v ? String(v).replace('.', ',') : ''}"></label><label>Schritte<input name="steps" ${INT} value="${x.steps || ''}"></label></div>
+      <label>Training hinzufügen<input name="sport" maxlength="80" autocomplete="off" placeholder="z. B. Push, Beine, Laufen"></label>${x.sport.length ? `<p class="dim">Schon eingetragen: ${esc(x.sport.map(s => s.name).join(', '))}</p>` : ''}`);
+  },
+  sport: () => ask('Training', 'sport', `<label>Art des Trainings<input name="name" required maxlength="80" autocomplete="off" placeholder="z. B. Push, Beine, Laufen"></label><label>Verbrannte Kalorien (optional)<input name="kcal" ${INT}></label>`),
+  delSport: d => mutate(() => { edit(day).sport = without(edit(day).sport, d.id); }, 'Training gelöscht'),
   delWeight: d => mutate(() => { delete S.weights[d.id]; }, 'Gewicht gelöscht'),
   delSaved: d => mutate(() => { S[d.kind] = without(S[d.kind], d.id); }, 'Gelöscht'),
   import: () => $('#file').click(),
@@ -340,22 +398,36 @@ const forms = {
   goals: f => { const first = !S.goals.kcal; if (!+f.kcal) return toast('Bitte ein Kalorienziel über 0 eingeben.'); mutate(() => { for (const k in S.goals) S.goals[k] = num(f[k]) || 0; }, first ? '' : 'Ziele gespeichert'); scrollTo(0, 0); },
   search: searchOnline,
   code: f => lookup(f.code),
-  amount: f => {
-    const g = num(f.g);
+  amount: () => {
+    const { name, kcal, p, c, f, code, g, piece, pcs } = picked, amount = { g, pcs, ...(piece && { piece }) };
     if (!g) return toast('Bitte eine Menge über 0 eingeben.');
     close();
-    if (entryId) return mutate(() => { edit(day).food.find(x => x.id === entryId).g = g; }, 'Menge geändert');
-    const { name, kcal, p, c, f: fat, code } = picked;
-    mutate(() => edit(day).food.push({ id: uid(), name, kcal, p, c, f: fat, g, meal, ...(code && { code }) }), `${name} eingetragen`);
+    if (entryId) return mutate(() => { Object.assign(edit(day).food.find(x => x.id === entryId), amount); }, 'Menge geändert');
+    mutate(() => edit(day).food.push({ id: uid(), name, kcal, p, c, f, ...amount, meal, ...(code && { code }) }), `${name} eingetragen`);
   },
   food: f => {
-    const x = { id: uid(), name: f.name.trim(), kcal: num(f.kcal), p: num(f.p) || 0, c: num(f.c) || 0, f: num(f.f) || 0, g: picked.g || 100, ...(picked.code && { code: picked.code }) };
+    const x = { id: uid(), name: f.name.trim(), kcal: num(f.kcal), p: num(f.p) || 0, c: num(f.c) || 0, f: num(f.f) || 0, ...(num(f.piece) ? { piece: num(f.piece), g: num(f.piece), pcs: true } : { g: picked.g || 100 }), ...(picked.code && { code: picked.code }) };
     if (mutate(() => { S.foods = S.foods.filter(o => x.code ? o.code !== x.code : o.name !== x.name || o.code).concat(x); })) sheetAmount(x);
   },
   meal: f => { close(); mutate(() => S.meals.push({ id: uid(), name: f.name.trim(), items: dayOf(day).food.filter(x => x.meal === meal).map(({ meal: _, ...x }) => x) }), 'Mahlzeit gespeichert'); },
   steps: f => { close(); setSteps(+f.steps); },
-  sport: f => { close(); mutate(() => edit(day).sport.push({ id: uid(), name: f.name.trim(), kcal: +f.kcal }), 'Sport eingetragen'); },
-  weight: f => { const v = num(f.kg); v >= 20 && v <= 400 ? mutate(() => { S.weights[f.date] = v; }, 'Gewicht gespeichert') : toast('Bitte ein Gewicht zwischen 20 und 400 kg eingeben.'); },
+  sport: f => { close(); mutate(() => edit(day).sport.push({ id: uid(), name: f.name.trim(), kcal: +f.kcal }), 'Training eingetragen'); },
+  range: f => {
+    if (f.from > f.to) return toast('„Von“ muss vor „Bis“ liegen.');
+    if (shiftDay(f.from, 92) < f.to) return toast('Bitte höchstens drei Monate wählen.');
+    setRange(f.from, f.to);
+  },
+  dayfix: f => {
+    const v = num(f.kg), name = f.sport.trim();
+    if (f.kg && !okKg(v)) return toast('Bitte ein Gewicht zwischen 20 und 400 kg eingeben.');
+    close();
+    mutate(() => {
+      if (f.kg) S.weights[f.key] = v; else delete S.weights[f.key];
+      if (+f.steps || S.days[f.key]) edit(f.key).steps = +f.steps;
+      if (name) edit(f.key).sport.push({ id: uid(), name, kcal: 0 });
+    }, 'Tag gespeichert');
+  },
+  weight: f => { const v = num(f.kg); okKg(v) ? mutate(() => { S.weights[f.date] = v; }, 'Gewicht gespeichert') : toast('Bitte ein Gewicht zwischen 20 und 400 kg eingeben.'); },
 };
 addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
@@ -364,6 +436,7 @@ addEventListener('click', e => {
 });
 addEventListener('submit', e => { e.preventDefault(); forms[e.target.dataset.form](Object.fromEntries(new FormData(e.target))); });
 addEventListener('change', async e => {
+  if (e.target.form?.dataset.form === 'range') return e.target.form.requestSubmit();
   if (e.target.id !== 'file' || !e.target.files[0]) return;
   const file = e.target.files[0];
   e.target.value = '';
@@ -381,6 +454,7 @@ document.addEventListener('visibilitychange', () => {
   if (now === today) return;
   if (day === today) day = now;
   today = now;
+  rep = nextRange(S.report, today);
   render();
 });
 addEventListener('resize', drawChart);

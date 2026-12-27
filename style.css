@@ -57,7 +57,7 @@ h2 { font-size: 20px; line-height: 1.25; }
 section > .bar { margin-top: 12px; }
 
 #tabs { position: fixed; inset: auto 0 0; display: flex; justify-content: center; background: var(--bg); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-#tabs button { flex: 0 1 200px; padding: 8px 4px; font-size: 13px; color: var(--dim); }
+#tabs button { flex: 0 1 155px; padding: 8px 2px; font-size: 13px; color: var(--dim); }
 #tabs [aria-current] { color: var(--accent); font-weight: 700; }
 svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 #tabs svg { display: block; width: 26px; margin: 0 auto 2px; }
@@ -88,4 +88,10 @@ ol { padding-left: 22px; } li { margin: 8px 0; }
 .seg { display: flex; gap: 6px; }
 .seg button { padding: 0 14px; border-radius: 12px; font-size: 15px; }
 .seg [aria-pressed=true] { background: var(--soft); font-weight: 700; }
+table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 15px; }
+th, td { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+thead th { color: var(--dim); font-weight: 500; }
+tbody th { white-space: nowrap; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--soft); border-radius: 14px; padding: 14px; font: inherit; font-size: 15px; margin: 10px 0 0; }
+button:disabled { opacity: .45; }
 @media (prefers-reduced-motion: reduce) { dialog[open] { animation: none; } }

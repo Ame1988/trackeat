@@ -12,6 +12,15 @@ export function parseSteps(text) {
   return /^\d+([.,]\d+)?$/.test(t) ? Math.round(num(t)) : NaN;
 }
 
+// Kurzbefehl liefert je Tag eine Zeile "2026-12-27 8432". Der älteste Tag ist nur angebrochen und fällt weg.
+export function parseHealth(text, today) {
+  const days = String(text).split('\n').map(l => l.trim().match(/^(\d{4}-\d\d-\d\d)\s+(.+)$/)).filter(Boolean)
+    .map(m => [m[1], parseSteps(m[2])]).filter(([k, n]) => k <= today && n <= 200000).sort();
+  if (days.length) return Object.fromEntries(days.slice(days.length > 1 ? 1 : 0));
+  const n = parseSteps(text);
+  return n <= 200000 ? { [today]: n } : null;
+}
+
 export const dayKey = (d = new Date()) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const toDate = key => new Date(key + 'T12:00');
@@ -28,6 +37,20 @@ export const total = items => items.reduce((t, i) => {
 }, { kcal: 0, p: 0, c: 0, f: 0 });
 
 // Grobe Schätzung: rund 0,55 kcal je kg Körpergewicht und 1000 Schritte
+// Wochenbericht: eine Zeile je Tag, Durchschnitte nur über Tage mit Wert
+export function report(S, from, to) {
+  const rows = [];
+  for (let k = from; k <= to; k = shiftDay(k, 1)) rows.push({ key: k, kg: S.weights[k] || 0, steps: S.days[k]?.steps || 0, sport: (S.days[k]?.sport || []).map(s => s.name) });
+  const avg = f => { const v = rows.map(r => r[f]).filter(Boolean); return v.length ? v.reduce((a, b) => a + b) / v.length : 0; };
+  return { rows, kg: avg('kg'), steps: avg('steps'), sport: rows.reduce((n, r) => n + r.sport.length, 0) };
+}
+// Der gemerkte Zeitraum rückt jede Woche von selbst weiter
+export function nextRange(r, today) {
+  if (!r) return { from: shiftDay(today, -7), to: shiftDay(today, -1) };
+  while (shiftDay(r.to, 7) <= today) r = { from: shiftDay(r.from, 7), to: shiftDay(r.to, 7) };
+  return r;
+}
+
 export const stepKcal = (steps, kg) => steps * kg * 0.00055;
 
 export function fromOff(p) {
@@ -39,13 +62,14 @@ export function fromOff(p) {
   return {
     name: [name, brand].filter(Boolean).join(', '), code: String(p.code || ''),
     kcal: kcal == null ? null : Math.round(pos(kcal) * 10) / 10, p: pos(n.proteins_100g), c: pos(n.carbohydrates_100g), f: pos(n.fat_100g),
-    g: pos(p.serving_quantity) || 100,
+    g: pos(p.serving_quantity) || 100, ...(pos(p.serving_quantity) && { piece: pos(p.serving_quantity), pcs: false }),
   };
 }
 
 const item = i => ({
   id: String(i.id || uid()), name: String(i.name || 'Ohne Namen'),
   kcal: pos(i.kcal), p: pos(i.p), c: pos(i.c), f: pos(i.f), g: pos(i.g) || 100,
+  ...(pos(i.piece) && { piece: pos(i.piece) }), ...(i.pcs != null && { pcs: !!i.pcs && pos(i.piece) > 0 }),
   ...(i.code && { code: String(i.code) }), ...(i.meal != null && { meal: Math.min(3, Math.floor(pos(i.meal))) }),
 });
 const list = (a, fn) => Array.isArray(a) ? a.filter(x => x && typeof x === 'object').map(fn) : [];
@@ -55,7 +79,7 @@ const dated = (o, fn) => Object.fromEntries(Object.entries(o || {})
 // Baut den Datenbestand sauber neu auf, auch aus fremden Sicherungsdateien
 export function clean(x) {
   if (!x || typeof x !== 'object' || !x.goals || !x.days) throw Error('Keine Trackeat-Daten');
-  const goals = {};
+  const goals = {}, r = x.report, isDay = k => /^\d{4}-\d\d-\d\d$/.test(k);
   for (const k of ['kcal', 'p', 'c', 'f', 'water', 'steps', 'weight']) goals[k] = pos(x.goals[k]);
   return {
     goals, foods: list(x.foods, item),
@@ -65,6 +89,7 @@ export function clean(x) {
       sport: list(d.sport, s => ({ id: String(s.id || uid()), name: String(s.name || 'Sport'), kcal: pos(s.kcal) })),
     })),
     weights: dated(x.weights, pos),
+    ...(r && isDay(r.from) && isDay(r.to) && r.from <= r.to && { report: { from: r.from, to: r.to } }),
     backup: /^\d{4}-\d\d-\d\d$/.test(x.backup) ? x.backup : '',
   };
 }
