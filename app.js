@@ -1,0 +1,391 @@
+import { uid, esc, num, parseSteps, dayKey, toDate, shiftDay, total, stepKcal, fromOff, clean } from './logic.js';
+import basics from './basics.js';
+
+const $ = s => document.querySelector(s);
+const KEY = 'trackeat';
+const MEALS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
+const OFF_FIELDS = 'code,product_name,product_name_de,brands,serving_quantity,nutriments';
+const INT = 'inputmode="numeric" pattern="[0-9]+" title="Bitte eine ganze Zahl ohne Punkt eingeben" autocomplete="off"';
+const DEC = 'inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?" title="Bitte eine Zahl eingeben" autocomplete="off"';
+const fmt = (n, d = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: d });
+const kg = n => n.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const nice = (key, o = { day: 'numeric', month: 'short', year: 'numeric' }) => toDate(key).toLocaleDateString('de-DE', o);
+
+// ---------- Speicher ----------
+// shortcut: localStorage fasst rund 5 MB, bei mehreren Jahren Daten auf IndexedDB wechseln
+const empty = () => clean({ goals: {}, days: {} });
+function load() {
+  const raw = localStorage.getItem(KEY);
+  if (!raw) return empty();
+  try { return clean(JSON.parse(raw)); } catch {
+    localStorage.setItem(KEY + '-defekt', raw);
+    return empty();
+  }
+}
+let S = load(), today = dayKey(), day = today, tab = 'today', range = 90;
+const dayOf = key => S.days[key] || { food: [], water: 0, steps: 0, sport: [] };
+const edit = key => S.days[key] ||= dayOf(key);
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+
+// Jede Änderung wird sofort gespeichert. Klappt das nicht, gilt der alte Stand und es gibt eine Meldung.
+function mutate(fn, msg) {
+  const before = JSON.stringify(S);
+  fn();
+  try { save(); } catch {
+    S = JSON.parse(before);
+    render();
+    toast('Nicht gespeichert: Der Speicher ist voll oder gesperrt.');
+    return false;
+  }
+  render();
+  if (msg) toast(msg, before);
+  return true;
+}
+let toastTimer, undoState;
+function toast(msg, undo) {
+  undoState = undo;
+  $('#toast').innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-act="undo">Rückgängig</button>' : ''}`;
+  // Ein offener Dialog liegt über allem, deshalb wandert die Meldung hinein
+  ($('#sheet').open ? $('#sheet') : document.body).append($('#toast'));
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('#toast').replaceChildren(), 6000);
+}
+
+// ---------- Ansichten ----------
+const bar = (v, goal) => `<div class="bar" aria-hidden="true"><i style="width:${goal ? Math.min(100, v / goal * 100) : 0}%"></i></div>`;
+const lastWeight = key => S.weights[Object.keys(S.weights).filter(k => k <= key).sort().pop()];
+
+function viewToday() {
+  const d = dayOf(day), t = total(d.food), G = S.goals, left = Math.round(G.kcal - t.kcal), w = lastWeight(day);
+  const label = day === today ? 'Heute' : day === shiftDay(today, -1) ? 'Gestern' : nice(day, { weekday: 'short', day: 'numeric', month: 'long' });
+  const burned = (w ? stepKcal(d.steps, w) : 0) + d.sport.reduce((s, x) => s + x.kcal, 0);
+  const macro = (n, k) => `<div><small>${n}</small><b>${fmt(t[k])}${G[k] ? ` / ${fmt(G[k])}` : ''} g</b>${bar(t[k], G[k])}</div>`;
+  return `<header class="band">
+    <div class="days"><button data-act="day" data-n="-1" aria-label="Tag zurück">‹</button><h1>${label}</h1>
+      <button data-act="day" data-n="1" aria-label="Tag vor" ${day >= today ? 'disabled' : ''}>›</button></div>
+    <div class="left">${fmt(Math.abs(left))}<span>kcal ${left < 0 ? 'über dem Ziel' : 'übrig'}</span></div>
+    ${bar(t.kcal, G.kcal)}<p>${fmt(t.kcal)} von ${fmt(G.kcal)} kcal gegessen</p></header>
+  <div class="wrap"><div class="macros">${macro('Eiweiß', 'p')}${macro('Kohlenhydrate', 'c')}${macro('Fett', 'f')}</div>
+  ${MEALS.map((m, i) => {
+    const items = d.food.filter(x => x.meal === i);
+    return `<section><div class="head"><div><h2>${m}</h2>${items.length ? `<small>${fmt(total(items).kcal)} kcal</small>` : ''}</div>
+      <button class="plus" data-act="add" data-meal="${i}" aria-label="${m}: Essen eintragen">+</button></div>
+      ${items.map(x => `<button class="row" data-act="entry" data-id="${esc(x.id)}"><span>${esc(x.name)}<small>${fmt(x.g, 1)} g</small></span><b>${fmt(total([x]).kcal)} kcal</b></button>`).join('')}
+      ${items.length > 1 ? `<button class="link" data-act="saveMeal" data-meal="${i}">Als eigene Mahlzeit speichern</button>` : ''}</section>`;
+  }).join('')}
+  <section><div class="head"><h2>Wasser</h2><b>${fmt(d.water / 1000, 2)}${G.water ? ` / ${fmt(G.water / 1000, 2)}` : ''} l</b></div>${G.water ? bar(d.water, G.water) : ''}
+    <div class="acts"><button class="btn" data-act="water" data-n="-250" ${d.water ? '' : 'disabled'} aria-label="250 ml abziehen">− 250</button><button class="btn" data-act="water" data-n="250">+ 250 ml</button><button class="btn" data-act="water" data-n="500">+ 500 ml</button></div></section>
+  <section><div class="head"><h2>Schritte</h2><b>${fmt(d.steps)}${G.steps ? ` / ${fmt(G.steps)}` : ''}</b></div>${G.steps ? bar(d.steps, G.steps) : ''}
+    <div class="acts">${day === today ? '<a class="btn" href="shortcuts://run-shortcut?name=Schritte">Aus Health holen</a><button class="btn" data-act="paste">Einfügen</button>' : ''}<button class="btn" data-act="steps">Eintippen</button></div></section>
+  <section><div class="head"><h2>Sport</h2><button class="plus" data-act="sport" aria-label="Sport eintragen">+</button></div>
+    ${d.sport.map(x => `<div class="row"><span>${esc(x.name)}<small>${fmt(x.kcal)} kcal</small></span><button class="link" data-act="delSport" data-id="${esc(x.id)}" aria-label="${esc(x.name)} löschen">Löschen</button></div>`).join('')}
+    ${burned ? `<small>Rund ${fmt(burned)} kcal durch Bewegung verbrannt. Zählt nicht zum Tagesbudget.</small>` : ''}
+    ${d.steps && !w ? '<small>Trage dein Gewicht ein, dann schätzt die App den Verbrauch deiner Schritte.</small>' : ''}</section></div>`;
+}
+
+function viewWeight() {
+  const keys = Object.keys(S.weights).sort(), last = S.weights[keys.at(-1)], goal = S.goals.weight, diff = last - goal;
+  return `<header class="band"><h1>Gewicht</h1>${last ? `<div class="left">${kg(last)}<span>kg</span></div>
+    <p>${goal ? (Math.abs(diff) < .05 ? 'Zielgewicht erreicht' : `${kg(Math.abs(diff))} kg ${diff > 0 ? 'über' : 'unter'} deinem Ziel von ${kg(goal)} kg`) : `Zuletzt am ${nice(keys.at(-1))}`}</p>` : '<p>Trage dein erstes Gewicht ein.</p>'}</header>
+  <div class="wrap"><section><form data-form="weight"><div class="two"><label>Gewicht in kg<input name="kg" required ${DEC}></label>
+    <label>Datum<input name="date" type="date" required max="${today}" value="${today}"></label></div><div class="acts"><button class="btn main">Speichern</button></div></form></section>
+  ${keys.length > 1 ? `<section><div class="head"><h2>Verlauf</h2><div class="seg">${[[30, '30 Tage'], [90, '90 Tage'], [0, 'Alle']].map(([n, l]) => `<button data-act="range" data-n="${n}" aria-pressed="${range === n}">${l}</button>`).join('')}</div></div>
+    <div id="chart"></div><small id="chart-read" role="status"></small></section>` : ''}
+  ${keys.length ? `<section><h2>Einträge</h2>${keys.reverse().map(k => `<div class="row"><span>${kg(S.weights[k])} kg<small>${nice(k)}</small></span><button class="link" data-act="delWeight" data-id="${k}" aria-label="Gewicht vom ${nice(k)} löschen">Löschen</button></div>`).join('')}</section>` : ''}</div>`;
+}
+
+function drawChart() {
+  const box = $('#chart');
+  if (!box) return;
+  const from = range ? shiftDay(today, -range) : '', pts = Object.entries(S.weights).filter(([k]) => k >= from).sort();
+  if (!pts.length) { $('#chart-read').textContent = 'Keine Einträge in diesem Zeitraum.'; return; }
+  const W = box.clientWidth, H = 220, goal = S.goals.weight, vals = pts.map(p => p[1]).concat(goal || []);
+  const lo = Math.floor(Math.min(...vals) - .5), hi = Math.ceil(Math.max(...vals) + .5), t0 = +toDate(pts[0][0]), t1 = +toDate(pts.at(-1)[0]);
+  const x = k => t1 === t0 ? W / 2 : 38 + (toDate(k) - t0) / (t1 - t0) * (W - 48), y = v => 12 + (hi - v) / (hi - lo) * (H - 44);
+  const xy = pts.map(([k, v]) => [x(k), y(v)]), short = k => nice(k, { day: 'numeric', month: 'short' });
+  const grid = [lo, (lo + hi) / 2, hi].map(v => `<line x1="38" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="0" y="${y(v) + 4}">${fmt(v, 1)}</text>`).join('');
+  box.innerHTML = `<svg role="img" aria-label="Gewichtsverlauf von ${kg(pts[0][1])} auf ${kg(pts.at(-1)[1])} kg">${grid}
+    ${goal ? `<line x1="38" x2="${W}" y1="${y(goal)}" y2="${y(goal)}" stroke="var(--dim)" stroke-width="1.500" stroke-dasharray="5 5"/><text x="${W}" y="${y(goal) - 6}" text-anchor="end">Ziel</text>` : ''}
+    <polyline points="${xy.join(' ')}" stroke="var(--accent)"/><circle r="5" fill="var(--accent)" stroke="var(--bg)"/>
+    <text x="38" y="${H - 6}">${short(pts[0][0])}</text>${t1 > t0 ? `<text x="${W}" y="${H - 6}" text-anchor="end">${short(pts.at(-1)[0])}</text>` : ''}</svg>`;
+  const pick = i => {
+    const c = box.querySelector('circle');
+    c.setAttribute('cx', xy[i][0]); c.setAttribute('cy', xy[i][1]);
+    $('#chart-read').textContent = `${nice(pts[i][0])}: ${kg(pts[i][1])} kg`;
+  };
+  pick(pts.length - 1);
+  box.onpointermove = box.onpointerdown = e => {
+    const px = e.clientX - box.getBoundingClientRect().left;
+    pick(xy.reduce((b, p, i) => Math.abs(p[0] - px) < Math.abs(xy[b][0] - px) ? i : b, 0));
+  };
+}
+
+function viewMore() {
+  const G = S.goals, saved = [...S.meals.map(m => ({ ...m, kind: 'meals', sub: `Mahlzeit, ${fmt(total(m.items).kcal)} kcal` })), ...S.foods.map(f => ({ ...f, kind: 'foods', sub: `${fmt(f.kcal)} kcal pro 100 g` }))];
+  return `<header class="band"><h1>Einstellungen</h1></header><div class="wrap">
+  <section><h2>Deine Ziele</h2>${goalForm()}</section>
+  <section><h2>Schritte aus Apple Health</h2><p class="dim">Einmal einen Kurzbefehl einrichten, danach reichen zwei Tipps.</p><div class="acts"><button class="btn" data-act="help">Anleitung zeigen</button></div></section>
+  <section><h2>Eigene Lebensmittel und Mahlzeiten</h2>${saved.map(x => `<div class="row"><span>${esc(x.name)}<small>${x.sub}</small></span><button class="link" data-act="delSaved" data-kind="${x.kind}" data-id="${esc(x.id)}" aria-label="${esc(x.name)} löschen">Löschen</button></div>`).join('') || '<p class="dim">Noch nichts gespeichert.</p>'}</section>
+  <section><h2>Sicherung</h2><p class="dim">Deine Einträge liegen nur auf diesem Gerät. Sichere sie regelmäßig, zum Beispiel in „Dateien“. Letzte Sicherung: ${S.backup ? nice(S.backup) : 'noch keine'}.</p>
+    <div class="acts"><button class="btn main" data-act="export">Sichern</button><button class="btn" data-act="import">Wiederherstellen</button></div><input id="file" type="file" accept=".json,application/json" hidden></section>
+  <section><small>Produktdaten: <a href="https://de.openfoodfacts.org" style="color:var(--accent)">Open Food Facts</a>, Lizenz ODbL. ${G.kcal ? 'Grundlebensmittel sind gerundete Richtwerte.' : ''}</small></section></div>`;
+}
+const goalForm = () => {
+  const f = (k, l, a) => `<label>${l}<input name="${k}" ${a} value="${S.goals[k] ? String(S.goals[k]).replace('.', ',') : ''}"></label>`;
+  return `<form data-form="goals">${f('kcal', 'Kalorien pro Tag (kcal)', INT + ' required')}<div class="two">${f('p', 'Eiweiß (g)', INT)}${f('c', 'Kohlenhydrate (g)', INT)}${f('f', 'Fett (g)', INT)}${f('water', 'Wasser (ml)', INT)}${f('steps', 'Schritte', INT)}${f('weight', 'Zielgewicht (kg)', DEC)}</div>
+    <div class="acts"><button class="btn main">Ziele speichern</button></div></form>`;
+};
+
+function render() {
+  if (!S.goals.kcal) {
+    $('#tabs').hidden = true;
+    $('#main').innerHTML = `<header class="band"><h1>Trackeat</h1><p>Lege deine Tagesziele fest. Nur die Kalorien sind Pflicht, alles lässt sich später ändern.</p></header>
+      <div class="wrap"><section>${goalForm()}</section><section><button class="link" data-act="import">Sicherung wiederherstellen</button><input id="file" type="file" accept=".json,application/json" hidden></section></div>`;
+    return;
+  }
+  $('#tabs').hidden = false;
+  $('#main').innerHTML = { today: viewToday, weight: viewWeight, more: viewMore }[tab]();
+  for (const b of document.querySelectorAll('#tabs button')) b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  drawChart();
+}
+
+// ---------- Dialoge ----------
+let stopCamera = () => {}, view = 0, meal = 0, hits = [], online = [], picked, entryId;
+function sheet(title, html, tall) {
+  stopCamera();
+  view++;
+  const s = $('#sheet');
+  document.body.append($('#toast'));
+  s.className = tall ? 'tall' : '';
+  s.innerHTML = `<div class="head"><h2 id="sheet-title">${esc(title)}</h2><button class="link" data-act="close">Schließen</button></div>${html}`;
+  if (!s.open) s.showModal();
+  s.scrollTop = 0;
+}
+$('#sheet').addEventListener('close', () => { stopCamera(); view++; document.body.append($('#toast')); });
+
+function sheetAdd() {
+  online = [];
+  sheet(MEALS[meal], `<form class="search" data-form="search"><input id="q" type="search" enterkeyhint="search" placeholder="Lebensmittel suchen" aria-label="Lebensmittel suchen" autocomplete="off"></form>
+    <div class="acts" style="margin-top:0"><button class="btn main" data-act="scan">Barcode scannen</button><button class="btn" data-act="newFood">Selbst anlegen</button></div><div id="hits"></div>`, true);
+  $('#q').oninput = () => { view++; online = []; showHits(); };
+  showHits();
+}
+function showHits(note = '') {
+  const q = $('#q').value.trim().toLowerCase(), words = q.split(/\s+/), seen = new Set();
+  const match = x => words.every(w => x.name.toLowerCase().includes(w));
+  const fresh = x => { const k = `${x.name}|${x.kcal}`; return !seen.has(k) && seen.add(k); };
+  const recent = Object.keys(S.days).sort().reverse().slice(0, 60).flatMap(k => S.days[k].food.slice().reverse());
+  const groups = [
+    ['Eigene Mahlzeiten', S.meals.filter(match)],
+    ['Zuletzt gegessen', recent.filter(match).filter(fresh).slice(0, q ? 5 : 20)],
+    ['Eigene Lebensmittel', S.foods.filter(match).filter(fresh)],
+    ['Grundlebensmittel', q ? basics.filter(match).filter(fresh).slice(0, 8) : []],
+    ['Produkte', online.filter(fresh)],
+  ];
+  hits = groups.flatMap(g => g[1]);
+  let i = 0;
+  $('#hits').innerHTML = groups.filter(g => g[1].length).map(([t, a]) => `<h3>${t}</h3>${a.map(x => `<button class="row" data-act="pick" data-i="${i++}"><span>${esc(x.name)}<small>${x.items ? x.items.length + ' Zutaten, sofort eintragen' : `${fmt(x.kcal)} kcal pro 100 g`}</small></span>${x.items ? `<b>${fmt(total(x.items).kcal)} kcal</b>` : ''}</button>`).join('')}`).join('')
+    + (note ? `<p class="dim" style="padding:14px 0" role="status">${note}</p>` : q && !online.length ? `<div class="acts"><button class="btn" data-act="online">„${esc(q)}“ in Produkten suchen</button></div>` : !q && !hits.length ? '<p class="dim" style="padding:20px 0">Tippe einen Namen ein oder scanne eine Packung. Was du einträgst, erscheint beim nächsten Mal hier.</p>' : '');
+}
+async function getJson(url) {
+  const r = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  if (!r.ok && r.status !== 404) throw Error(r.status);
+  return r.json();
+}
+async function searchOnline() {
+  // Sonderzeichen sind in der Suche von Open Food Facts Steuerzeichen
+  const q = $('#q').value.replace(/[^\p{L}\p{N}%, ]/gu, ' ').trim();
+  if (!q) return;
+  $('#q').blur();
+  const v = ++view;
+  online = [];
+  showHits('Suche läuft …');
+  try {
+    const get = extra => getJson('https://search.openfoodfacts.org/search?' + new URLSearchParams({ q: q + extra, langs: 'de', page_size: 25, fields: OFF_FIELDS }));
+    let r = await get(' countries:"en:germany"');
+    if (!r.hits?.length) r = await get('');
+    if (v !== view) return;
+    online = (r.hits || []).map(fromOff).filter(x => x.name && x.kcal != null);
+    showHits(online.length ? '' : 'Kein Produkt gefunden. Du kannst es selbst anlegen.');
+  } catch { if (v === view) showHits('Die Produktsuche ist gerade nicht erreichbar. Prüfe deine Internetverbindung.'); }
+}
+
+function sheetAmount(food, id) {
+  picked = food; entryId = id;
+  sheet(food.name, `<form data-form="amount"><label>Menge in g oder ml<input name="g" required ${DEC} value="${String(food.g).replace('.', ',')}"></label>
+    <div id="sum"></div><div class="acts">${id ? '<button type="button" class="btn" data-act="delEntry">Löschen</button>' : ''}<button class="btn main">${id ? 'Speichern' : 'Eintragen'}</button></div></form>
+    ${id ? '' : '<div class="acts"><button class="link" data-act="fix">Nährwerte stimmen nicht? Korrigieren</button></div>'}`);
+  const inp = $('#sheet [name=g]');
+  inp.oninput = () => {
+    const t = total([{ ...food, g: num(inp.value) || 0 }]);
+    $('#sum').innerHTML = `<div class="big">${fmt(t.kcal)} <span>kcal</span></div><p class="dim">${fmt(t.p, 1)} g Eiweiß, ${fmt(t.c, 1)} g Kohlenhydrate, ${fmt(t.f, 1)} g Fett</p>`;
+  };
+  inp.oninput();
+  inp.focus(); inp.select();
+}
+function sheetFood(x = {}, note = '') {
+  picked = x;
+  const f = (k, l, a) => `<label>${l}<input name="${k}" ${a} value="${x[k] == null ? '' : esc(String(x[k]).replace('.', ','))}"></label>`;
+  sheet('Eigenes Lebensmittel', `${note ? `<p class="dim">${note}</p>` : ''}<form data-form="food">${f('name', 'Name', 'required maxlength="80" autocomplete="off"')}<h3>Nährwerte pro 100 g oder ml</h3>
+    <div class="two">${f('kcal', 'Kalorien (kcal)', DEC + ' required')}${f('p', 'Eiweiß (g)', DEC)}${f('c', 'Kohlenhydrate (g)', DEC)}${f('f', 'Fett (g)', DEC)}</div><div class="acts"><button class="btn main">Speichern und Menge wählen</button></div></form>`);
+}
+
+let zxing;
+const loadZxing = () => zxing ||= new Promise((ok, no) => document.head.append(Object.assign(document.createElement('script'), {
+  src: 'https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js', integrity: 'sha256-18yPad1wvc86wAya5XK/KsufQTK6N5xy34QuTbkYZS0=', crossOrigin: 'anonymous',
+  onload: () => ok(window.ZXing), onerror: () => { zxing = null; no(Error('Scanner')); },
+})));
+async function sheetScan() {
+  sheet('Barcode scannen', `<video playsinline muted></video><p class="dim" id="scan-note" role="status">Kamera startet …</p>
+    <form data-form="code"><label>Oder Nummer eintippen<input name="code" required inputmode="numeric" pattern="[0-9]{8,14}" title="8 bis 14 Ziffern" autocomplete="off"></label><div class="acts"><button class="btn">Produkt suchen</button></div></form>`);
+  const v = view;
+  try {
+    const Z = await loadZxing();
+    if (v !== view) return;
+    const F = Z.BarcodeFormat, reader = new Z.MultiFormatReader(), video = $('#sheet video');
+    reader.setHints(new Map([[Z.DecodeHintType.POSSIBLE_FORMATS, [F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E]], [Z.DecodeHintType.TRY_HARDER, true]]));
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
+    const stop = () => stream.getTracks().forEach(t => t.stop());
+    if (v !== view) return stop();
+    const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const timer = setInterval(() => {
+      if (!video.videoWidth) return;
+      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+      ctx.drawImage(video, 0, 0);
+      let code;
+      try { code = reader.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(canvas)))).getText(); } catch { return; } // kein Code im Bild
+      lookup(code);
+    }, 200);
+    stopCamera = () => { clearInterval(timer); stop(); stopCamera = () => {}; };
+    video.srcObject = stream;
+    await video.play();
+    if (v !== view) return;
+    $('#scan-note').textContent = 'Halte den Strichcode ruhig ins Bild.';
+  } catch {
+    if (v !== view) return;
+    stopCamera();
+    $('#scan-note').textContent = 'Kamera oder Scanner nicht verfügbar. Erlaube den Kamerazugriff und prüfe deine Internetverbindung, oder tippe die Nummer ein.';
+  }
+}
+async function lookup(code) {
+  stopCamera();
+  const own = S.foods.find(f => f.code === code);
+  if (own) return sheetAmount(own);
+  const v = ++view;
+  $('#scan-note').textContent = `Suche ${code} …`;
+  try {
+    const r = await getJson(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=${OFF_FIELDS}`);
+    if (v !== view) return;
+    const x = r.product ? { ...fromOff(r.product), code } : { code };
+    x.name && x.kcal != null ? sheetAmount(x) : sheetFood(x, 'Zu diesem Barcode fehlen Angaben. Trage sie einmal von der Packung ein, beim nächsten Scan sind sie da.');
+  } catch { if (v === view) $('#scan-note').textContent = 'Produkt konnte nicht geladen werden. Prüfe deine Internetverbindung und versuche es erneut.'; }
+}
+
+// ---------- Aktionen ----------
+const ask = (title, form, fields, btn = 'Speichern') => { sheet(title, `<form data-form="${form}">${fields}<div class="acts"><button class="btn main">${btn}</button></div></form>`); $('#sheet input').focus(); };
+const close = () => $('#sheet').close();
+const without = (a, id) => a.filter(x => x.id !== id);
+const setSteps = n => mutate(() => { edit(day).steps = n; }, 'Schritte gespeichert');
+
+const acts = {
+  tab: d => { tab = d.tab; render(); scrollTo(0, 0); },
+  day: d => { day = shiftDay(day, +d.n); render(); },
+  range: d => { range = +d.n; render(); },
+  close,
+  undo: () => { S = JSON.parse(undoState); try { save(); } catch { return toast('Rückgängig hat nicht geklappt.'); } render(); $('#toast').replaceChildren(); },
+  add: d => { meal = +d.meal; sheetAdd(); },
+  online: searchOnline,
+  scan: sheetScan,
+  newFood: () => sheetFood({ name: $('#q').value.trim() }),
+  fix: () => sheetFood(picked),
+  pick: d => {
+    const x = hits[d.i];
+    if (!x.items) return sheetAmount(x);
+    close();
+    mutate(() => edit(day).food.push(...x.items.map(i => ({ ...i, id: uid(), meal }))), `${x.name} eingetragen`);
+  },
+  entry: d => { const x = dayOf(day).food.find(f => f.id === d.id); meal = x.meal; sheetAmount(x, x.id); },
+  delEntry: () => { close(); mutate(() => { edit(day).food = without(edit(day).food, entryId); }, 'Eintrag gelöscht'); },
+  saveMeal: d => { meal = +d.meal; ask('Eigene Mahlzeit', 'meal', '<label>Name<input name="name" required maxlength="80" autocomplete="off" placeholder="z. B. Mein Müsli"></label>'); },
+  water: d => mutate(() => { edit(day).water = Math.max(0, dayOf(day).water + +d.n); }),
+  steps: () => ask('Schritte', 'steps', `<label>Schritte an diesem Tag<input name="steps" required ${INT} value="${dayOf(day).steps || ''}"></label>`),
+  paste: async () => {
+    let t;
+    try { t = await navigator.clipboard.readText(); } catch { return toast('Kein Zugriff auf die Zwischenablage. Nutze „Eintippen“.'); }
+    const n = parseSteps(t);
+    n <= 200000 ? setSteps(n) : toast('In der Zwischenablage steht keine Schrittzahl. Tippe zuerst auf „Aus Health holen“.');
+  },
+  help: () => sheet('Kurzbefehl einrichten', `<ol><li>Öffne auf dem iPhone die App „Kurzbefehle“ und tippe auf +.</li><li>Nenne den Kurzbefehl genau <b>Schritte</b>.</li>
+    <li>Suche nach „Health“ und füge die Aktion zum Suchen von Health-Messungen hinzu. Typ: Schritte. Startdatum: ist heute. Gruppieren nach: Tag.</li>
+    <li>Füge „Statistik berechnen“ hinzu und wähle Summe.</li><li>Füge „In Zwischenablage kopieren“ hinzu.</li><li>Starte ihn einmal und erlaube den Zugriff auf Health.</li></ol>
+    <p>Danach in Trackeat: „Aus Health holen“, zurück zur App, „Einfügen“.</p><p class="dim" style="margin-top:10px">Vergleiche die Zahl beim ersten Mal mit Health. Mit einer Apple Watch können Schritte ohne die Gruppierung doppelt gezählt werden. Die Aktionen heißen je nach iOS-Version etwas anders.</p>`),
+  sport: () => ask('Sport', 'sport', `<label>Was hast du gemacht?<input name="name" required maxlength="80" autocomplete="off"></label><label>Verbrannte Kalorien (kcal)<input name="kcal" required ${INT}></label>`),
+  delSport: d => mutate(() => { edit(day).sport = without(edit(day).sport, d.id); }, 'Sport gelöscht'),
+  delWeight: d => mutate(() => { delete S.weights[d.id]; }, 'Gewicht gelöscht'),
+  delSaved: d => mutate(() => { S[d.kind] = without(S[d.kind], d.id); }, 'Gelöscht'),
+  import: () => $('#file').click(),
+  export: async () => {
+    const file = new File([JSON.stringify({ ...S, backup: today })], `trackeat-${today}.json`, { type: 'application/json' });
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); } catch (e) { return e.name === 'AbortError' || toast('Sichern hat nicht geklappt.'); }
+    } else {
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+    mutate(() => { S.backup = today; });
+  },
+};
+const forms = {
+  goals: f => { const first = !S.goals.kcal; if (!+f.kcal) return toast('Bitte ein Kalorienziel über 0 eingeben.'); mutate(() => { for (const k in S.goals) S.goals[k] = num(f[k]) || 0; }, first ? '' : 'Ziele gespeichert'); scrollTo(0, 0); },
+  search: searchOnline,
+  code: f => lookup(f.code),
+  amount: f => {
+    const g = num(f.g);
+    if (!g) return toast('Bitte eine Menge über 0 eingeben.');
+    close();
+    if (entryId) return mutate(() => { edit(day).food.find(x => x.id === entryId).g = g; }, 'Menge geändert');
+    const { name, kcal, p, c, f: fat, code } = picked;
+    mutate(() => edit(day).food.push({ id: uid(), name, kcal, p, c, f: fat, g, meal, ...(code && { code }) }), `${name} eingetragen`);
+  },
+  food: f => {
+    const x = { id: uid(), name: f.name.trim(), kcal: num(f.kcal), p: num(f.p) || 0, c: num(f.c) || 0, f: num(f.f) || 0, g: picked.g || 100, ...(picked.code && { code: picked.code }) };
+    if (mutate(() => { S.foods = S.foods.filter(o => x.code ? o.code !== x.code : o.name !== x.name || o.code).concat(x); })) sheetAmount(x);
+  },
+  meal: f => { close(); mutate(() => S.meals.push({ id: uid(), name: f.name.trim(), items: dayOf(day).food.filter(x => x.meal === meal).map(({ meal: _, ...x }) => x) }), 'Mahlzeit gespeichert'); },
+  steps: f => { close(); setSteps(+f.steps); },
+  sport: f => { close(); mutate(() => edit(day).sport.push({ id: uid(), name: f.name.trim(), kcal: +f.kcal }), 'Sport eingetragen'); },
+  weight: f => { const v = num(f.kg); v >= 20 && v <= 400 ? mutate(() => { S.weights[f.date] = v; }, 'Gewicht gespeichert') : toast('Bitte ein Gewicht zwischen 20 und 400 kg eingeben.'); },
+};
+addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (b) acts[b.dataset.act](b.dataset);
+  else if (e.target === $('#sheet') && e.clientY < $('#sheet').getBoundingClientRect().top) close();
+});
+addEventListener('submit', e => { e.preventDefault(); forms[e.target.dataset.form](Object.fromEntries(new FormData(e.target))); });
+addEventListener('change', async e => {
+  if (e.target.id !== 'file' || !e.target.files[0]) return;
+  const file = e.target.files[0];
+  e.target.value = '';
+  let next;
+  try { next = clean(JSON.parse(await file.text())); } catch { return toast('Diese Datei ist keine gültige Trackeat-Sicherung.'); }
+  if (Object.keys(S.days).length && !confirm('Alle aktuellen Einträge durch die Sicherung ersetzen?')) return;
+  mutate(() => { S = next; }, 'Sicherung wiederhergestellt');
+});
+// Zweites Fenster derselben App: dessen Stand übernehmen, statt ihn später zu überschreiben
+addEventListener('storage', e => { if (e.key === KEY) { S = load(); render(); } });
+// Die App bleibt auf dem iPhone oft über Nacht offen
+document.addEventListener('visibilitychange', () => {
+  const now = dayKey();
+  if (document.hidden) return stopCamera();
+  if (now === today) return;
+  if (day === today) day = now;
+  today = now;
+  render();
+});
+addEventListener('resize', drawChart);
+
+render();
+if (localStorage.getItem(KEY + '-defekt') && !S.goals.kcal) toast('Gespeicherte Daten waren unlesbar. Bitte eine Sicherung wiederherstellen.');
+navigator.storage?.persist?.();
+navigator.serviceWorker?.register('sw.js');
