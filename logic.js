@@ -14,7 +14,7 @@ export function parseSteps(text) {
 
 // Kurzbefehl liefert je Tag eine Zeile "2026-12-27 8432". Der älteste Tag ist nur angebrochen und fällt weg.
 export function parseHealth(text, today) {
-  const days = String(text).split('\n').map(l => l.trim().match(/^(\d{4}-\d\d-\d\d)\s+(.+)$/)).filter(Boolean)
+  const days = String(text).split('\n').map(l => l.trim().match(/^(\d{4}-\d\d-\d\d)\s+([\d.,\s]*\d)/)).filter(Boolean)
     .map(m => [m[1], parseSteps(m[2])]).filter(([k, n]) => k <= today && n <= 200000).sort();
   if (days.length) return Object.fromEntries(days.slice(days.length > 1 ? 1 : 0));
   const n = parseSteps(text);
@@ -36,7 +36,6 @@ export const total = items => items.reduce((t, i) => {
   return t;
 }, { kcal: 0, p: 0, c: 0, f: 0 });
 
-// Grobe Schätzung: rund 0,55 kcal je kg Körpergewicht und 1000 Schritte
 // Wochenbericht: eine Zeile je Tag, Durchschnitte nur über Tage mit Wert
 export function report(S, from, to) {
   const rows = [];
@@ -51,18 +50,24 @@ export function nextRange(r, today) {
   return r;
 }
 
+// Grobe Schätzung: rund 0,55 kcal je kg Körpergewicht und 1000 Schritte
 export const stepKcal = (steps, kg) => steps * kg * 0.00055;
 
+// Produktkategorie zu Lebensmittelgruppe, falls der Name allein nichts verrät ("Fuet")
+const CATS = [['W', /en:(sausages|cured-sausages|hams|cold-cuts|salamis|prepared-meats|charcuteries)\b/], ['Z', /en:cheeses/], ['B', /en:breads/], ['D', /en:(cakes|pastries|biscuits)/], ['S', /en:(candies|chocolates|confectioneries)/],
+  ['X', /en:(meals|pizzas|soups)/], ['N', /en:beverages/], ['M', /en:(yogurts|dairies|desserts)/], ['T', /en:(fishes|seafood)/], ['V', /en:meats/], ['Q', /en:fats/], ['R', /en:(sauces|condiments)/]];
 export function fromOff(p) {
   const n = p.nutriments || {};
   const kj = n['energy-kj_100g'] ?? n.energy_100g;
   const kcal = n['energy-kcal_100g'] ?? (kj == null ? undefined : kj / 4.184);
   const brand = String([].concat(p.brands || [])[0] || '').split(',')[0].replace(/^\w\w:/, '');
   const name = p.product_name_de || p.product_name || '';
+  const piece = pos(p.serving_quantity), unit = /scheibe|slice/i.test(p.serving_size) ? 'Scheibe' : /stück|riegel|piece|keks|waffel/i.test(p.serving_size) ? 'Stück' : 'Portion';
+  const tags = [].concat(p.categories_tags || []).join(' '), cat = CATS.find(([, re]) => re.test(tags))?.[0];
   return {
     name: [name, brand].filter(Boolean).join(', '), code: String(p.code || ''),
     kcal: kcal == null ? null : Math.round(pos(kcal) * 10) / 10, p: pos(n.proteins_100g), c: pos(n.carbohydrates_100g), f: pos(n.fat_100g),
-    g: pos(p.serving_quantity) || 100, ...(pos(p.serving_quantity) && { piece: pos(p.serving_quantity), pcs: false }),
+    g: 100, ...(piece && { piece, unit }), ...(cat && { cat }),
   };
 }
 
@@ -70,7 +75,7 @@ const item = i => ({
   id: String(i.id || uid()), name: String(i.name || 'Ohne Namen'),
   kcal: pos(i.kcal), p: pos(i.p), c: pos(i.c), f: pos(i.f), g: pos(i.g) || 100,
   ...(pos(i.piece) && { piece: pos(i.piece) }), ...(i.pcs != null && { pcs: !!i.pcs && pos(i.piece) > 0 }),
-  ...(i.code && { code: String(i.code) }), ...(i.meal != null && { meal: Math.min(3, Math.floor(pos(i.meal))) }),
+  ...(i.unit && { unit: String(i.unit) }), ...(i.cat && { cat: String(i.cat) }), ...(i.code && { code: String(i.code) }), ...(i.meal != null && { meal: Math.min(3, Math.floor(pos(i.meal))) }),
 });
 const list = (a, fn) => Array.isArray(a) ? a.filter(x => x && typeof x === 'object').map(fn) : [];
 const dated = (o, fn) => Object.fromEntries(Object.entries(o || {})
