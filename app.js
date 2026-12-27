@@ -5,7 +5,7 @@ import { portions } from './portions.js';
 const $ = s => document.querySelector(s);
 const KEY = 'trackeat';
 // Bei jeder Änderung an der App hier und in version.txt dieselbe neue Nummer eintragen
-const VERSION = '5';
+const VERSION = '6';
 const MEALS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
 const OFF_FIELDS = 'code,product_name,product_name_de,brands,serving_quantity,serving_size,categories_tags,nutriments';
 const INT = 'inputmode="numeric" pattern="[0-9]+" title="Bitte eine ganze Zahl ohne Punkt eingeben" autocomplete="off"';
@@ -41,7 +41,8 @@ function mutate(fn, msg) {
     return false;
   }
   render();
-  if (msg) toast(msg, before);
+  // Ein altes „Rückgängig“ würde diese Änderung sonst mit zurücknehmen
+  msg ? toast(msg, before) : $('#toast').replaceChildren();
   return true;
 }
 let toastTimer, undoState;
@@ -57,10 +58,19 @@ function toast(msg, undo) {
 // ---------- Ansichten ----------
 const qty = x => x.pcs ? `${fmt(x.g / x.piece, 2)} × ${esc(x.unit || 'Stück')}, ${fmt(x.g, 1)} g` : `${fmt(x.g, 1)} g`;
 const bar = (v, goal) => `<div class="bar" aria-hidden="true"><i style="width:${goal ? Math.min(100, v / goal * 100) : 0}%"></i></div>`;
-const scale = (v, goal) => `<div class="scale" aria-hidden="true"><i style="left:${goal ? Math.min(100, v / goal * 100) : 0}%"></i></div>`;
+// Bogen über 240 Grad, die Perle sitzt am aktuellen Wert
+const gauge = (v, goal) => {
+  const part = goal ? Math.min(1, v / goal) : 0, a = (210 - part * 240) * Math.PI / 180, arc = 'd="M37.4 215A130 130 0 1 1 262.6 215" pathLength="100"';
+  return `<svg class="gauge" viewBox="0 0 300 236" aria-hidden="true"><defs><linearGradient id="red"><stop stop-color="#8f0013"/><stop offset="1" stop-color="#ff3246"/></linearGradient></defs>
+    <path class="track" ${arc}/>${part ? `<path class="fill" ${arc} stroke-dasharray="${part * 100} 200"/><circle cx="${150 + 130 * Math.cos(a)}" cy="${150 - 130 * Math.sin(a)}" r="5"/>` : ''}</svg>`;
+};
 const lastWeight = key => S.weights[Object.keys(S.weights).filter(k => k <= key).sort().pop()];
 
 const HEALTH = '<a class="btn" data-act="health" href="shortcuts://run-shortcut?name=Trackeat-Schritte">Aus Health holen</a>';
+// Sonnenaufgang, Sonne, Mond, Apfel
+const ICONS = ['M3 18h18M6.500 14a5.500 5.500 0 0 1 11 0M12 3v3M4 7l1.800 1.800M20 7l-1.800 1.800', 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400',
+  'M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500', 'M12 7.500c-2-1.500-7-1-7 5 0 4 2.500 8 4.700 8 1 0 1.300-.6 2.300-.6s1.300.6 2.300.6c2.200 0 4.700-4 4.700-8 0-6-5-6.500-7-5M12 7.500c0-2 1-4 3-4.500'];
+const unfolded = new Set(); // aufgeklappte Mahlzeiten, zu Beginn sind alle zu
 function viewToday() {
   const d = dayOf(day), t = total(d.food), G = S.goals, left = Math.round(G.kcal - t.kcal), w = lastWeight(day);
   const label = day === today ? 'Heute' : day === shiftDay(today, -1) ? 'Gestern' : nice(day, { weekday: 'short', day: 'numeric', month: 'long' });
@@ -70,16 +80,18 @@ function viewToday() {
   return `<header class="band">
     <div class="days"><button data-act="day" data-n="-1" aria-label="Tag zurück">‹</button><h1>${label}</h1>
       <button data-act="day" data-n="1" aria-label="Tag vor" ${day >= today ? 'disabled' : ''}>›</button></div>
-    <div class="left">${fmt(Math.abs(left))}<span>kcal ${left < 0 ? 'über dem Ziel' : 'übrig'}</span></div>
-    ${scale(t.kcal, G.kcal)}<p>${fmt(t.kcal)} von ${fmt(G.kcal)} kcal gegessen</p></header>
-  <div class="wrap"><div class="macros">${macro('Eiweiß', 'p')}${macro('Kohlenhydrate', 'c')}${macro('Fett', 'f')}</div>
+    <div class="dial">${gauge(t.kcal, G.kcal)}<div class="left">${fmt(Math.abs(left))}<span>kcal ${left < 0 ? 'über dem Ziel' : 'übrig'}</span></div><p>${fmt(t.kcal)} von ${fmt(G.kcal)}</p></div>
+    <div class="macros">${macro('Eiweiß', 'p')}${macro('Kohlenhydrate', 'c')}${macro('Fett', 'f')}</div></header>
+  <div class="wrap"><section class="meals"><h2>Mahlzeiten</h2>
   ${MEALS.map((m, i) => {
     const items = d.food.filter(x => x.meal === i);
-    return `<section><div class="head"><div><h2>${m}</h2>${items.length ? `<small>${fmt(total(items).kcal)} kcal</small>` : ''}</div>
+    const name = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[i]}"/></svg><span>${m}<small>${items.length ? `${fmt(total(items).kcal)} kcal` : 'Noch nichts eingetragen'}</small></span>`;
+    return `<div class="meal${unfolded.has(i) ? ' open' : ''}"><div class="head">
+      ${items.length ? `<button class="fold" data-act="fold" data-meal="${i}" aria-expanded="${unfolded.has(i)}">${name}<i class="chev"></i></button>` : `<div class="fold">${name}</div>`}
       <button class="plus" data-act="add" data-meal="${i}" aria-label="${m}: Essen eintragen"></button></div>
-      ${items.map(x => `<button class="row" data-act="entry" data-id="${esc(x.id)}"><span>${esc(x.name)}<small>${qty(x)}</small></span><b>${fmt(total([x]).kcal)} kcal</b></button>`).join('')}
-      ${items.length > 1 ? `<button class="link" data-act="saveMeal" data-meal="${i}">Als eigene Mahlzeit speichern</button>` : ''}</section>`;
-  }).join('')}
+      ${items.length ? `<div class="items"><div>${items.map(x => `<button class="row" data-act="entry" data-id="${esc(x.id)}"><span>${esc(x.name)}<small>${qty(x)}</small></span><b>${fmt(total([x]).kcal)} kcal</b></button>`).join('')}
+      ${items.length > 1 ? `<button class="link" data-act="saveMeal" data-meal="${i}">Als eigene Mahlzeit speichern</button>` : ''}</div></div>` : ''}</div>`;
+  }).join('')}</section>
   <section><div class="head"><h2>Gewicht</h2>${S.weights[day] ? of(kg(S.weights[day]), '', ' kg') : ''}</div>
     ${S.weights[day] ? '' : `<form class="quick" data-form="weight"><input type="hidden" name="date" value="${day}"><input name="kg" required ${DEC} placeholder="${w ? `zuletzt ${kg(w)} kg` : 'in kg'}" aria-label="Gewicht in kg"><button class="btn">Speichern</button></form>`}</section>
   <section><div class="head"><h2>Wasser</h2>${of(fmt(d.water / 1000, 2), G.water && fmt(G.water / 1000, 2), ' l')}</div>${G.water ? bar(d.water, G.water) : ''}
@@ -374,6 +386,13 @@ const acts = {
   tab: d => { tab = d.tab; render(); scrollTo(0, 0); },
   day: d => { day = shiftDay(day, +d.n); render(); },
   range: d => { range = +d.n; render(); },
+  fold: d => {
+    const i = +d.meal, open = !unfolded.has(i), b = $(`[data-act=fold][data-meal="${i}"]`);
+    unfolded[open ? 'add' : 'delete'](i);
+    // Nicht neu zeichnen, sonst fehlt die Bewegung beim Auf- und Zuklappen
+    b.closest('.meal').classList.toggle('open', open);
+    b.setAttribute('aria-expanded', open);
+  },
   close,
   undo: () => { S = JSON.parse(undoState); try { save(); } catch { return toast('Rückgängig hat nicht geklappt.'); } render(); $('#toast').replaceChildren(); },
   add: d => { meal = +d.meal; sheetAdd(); },
@@ -418,6 +437,7 @@ const acts = {
       <li>Tippe hier auf „Aus Health holen“. Beim ersten Mal fragt das iPhone nach Health und der Zwischenablage: beides erlauben.</li></ol>
       <div class="acts"><button class="btn main" data-act="shortcut" disabled>Kurzbefehl laden</button>${HEALTH}</div>
       <h3>Danach jedes Mal</h3><p>„Aus Health holen“, zurück zu Trackeat, „Schritte einfügen“. Die letzten zwei Wochen werden übernommen und ersetzen eingetippte Werte.</p>
+      <h3>Meldung „Health-Objekte teilen nicht erlaubt“</h3><p>Schalte unter „Einstellungen“, „Apps“, „Kurzbefehle“, „Erweitert“ die Option „Teilen großer Datenmengen erlauben“ ein.</p>
       <h3>Wenn keine Schritte kommen</h3><p>Öffne Health, tippe auf dein Profilbild, dann „Apps“ und „Kurzbefehle“, und schalte „Schritte“ ein. Mit Apple Watch zählen nur die Schritte der Uhr, damit nichts doppelt zählt. Die Zahl kann deshalb leicht von Health abweichen.</p>`);
     // Vorab laden, weil das iPhone den Teilen-Dialog nur direkt nach einem Tipp erlaubt
     try {
