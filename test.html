@@ -29,6 +29,8 @@ try {
   // Kalorien der Grundlebensmittel müssen grob zu den Makros passen (Alkohol und Ballaststoffe ausgenommen)
   eq(basics.filter(b => [b.kcal, b.p, b.c, b.f, b.g].some(Number.isNaN)), []);
   eq(basics.filter(b => !/Bier|wein/.test(b.name) && Math.abs(b.p * 4 + b.c * 4 + b.f * 9 - b.kcal) > Math.max(15, b.kcal * .15)).map(b => b.name), []);
+  const src = await (await fetch('app.js?neu=1')).text(), v = (await (await fetch('version.txt?neu=1')).text()).trim();
+  eq(src.match(/const VERSION = '(\d+)'/)[1], v);
   o.textContent = 'Alle Tests bestanden';
 } catch (e) { o.textContent = 'FEHLER: ' + e.message; }
 </script>

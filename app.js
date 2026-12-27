@@ -3,6 +3,8 @@ import basics from './basics.js';
 
 const $ = s => document.querySelector(s);
 const KEY = 'trackeat';
+// Bei jeder Änderung an der App hier und in version.txt dieselbe neue Nummer eintragen
+const VERSION = '4';
 const MEALS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
 const OFF_FIELDS = 'code,product_name,product_name_de,brands,serving_quantity,nutriments';
 const INT = 'inputmode="numeric" pattern="[0-9]+" title="Bitte eine ganze Zahl ohne Punkt eingeben" autocomplete="off"';
@@ -151,7 +153,8 @@ function viewMore() {
   <section><h2>Eigene Lebensmittel und Mahlzeiten</h2>${saved.map(x => `<div class="row"><span>${esc(x.name)}<small>${x.sub}</small></span><button class="link" data-act="delSaved" data-kind="${x.kind}" data-id="${esc(x.id)}" aria-label="${esc(x.name)} löschen">Löschen</button></div>`).join('') || '<p class="dim">Noch nichts gespeichert.</p>'}</section>
   <section><h2>Sicherung</h2><p class="dim">Deine Einträge liegen nur auf diesem Gerät. Sichere sie regelmäßig, zum Beispiel in „Dateien“. Letzte Sicherung: ${S.backup ? nice(S.backup) : 'noch keine'}.</p>
     <div class="acts"><button class="btn main" data-act="export">Sichern</button><button class="btn" data-act="import">Wiederherstellen</button></div><input id="file" type="file" accept=".json,application/json" hidden></section>
-  <section><small>Produktdaten: <a href="https://de.openfoodfacts.org" style="color:var(--accent)">Open Food Facts</a>, Lizenz ODbL. ${G.kcal ? 'Grundlebensmittel sind gerundete Richtwerte.' : ''}</small></section></div>`;
+  <section><div class="head"><h2>Version ${VERSION}</h2><button class="link" data-act="update">Nach Update suchen</button></div></section>
+  <section><small>Produktdaten: <a href="https://de.openfoodfacts.org" style="color:var(--accent)">Open Food Facts</a>, Lizenz ODbL. Grundlebensmittel sind gerundete Richtwerte.</small></section></div>`;
 }
 const goalForm = () => {
   const f = (k, l, a) => `<label>${l}<input name="${k}" ${a} value="${S.goals[k] ? String(S.goals[k]).replace('.', ',') : ''}"></label>`;
@@ -324,6 +327,16 @@ const close = () => $('#sheet').close();
 const without = (a, id) => a.filter(x => x.id !== id);
 const okKg = v => v >= 20 && v <= 400;
 const copy = async t => { try { await navigator.clipboard.writeText(t); toast('Kopiert'); } catch { toast('Kopieren hat nicht geklappt.'); } };
+async function sendFile(file) {
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return true; } catch (e) { if (e.name !== 'AbortError') toast('Teilen hat nicht geklappt.'); return false; }
+  }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
+}
+let shortcut;
 const setSteps = n => mutate(() => { edit(day).steps = n; }, 'Schritte gespeichert');
 
 const acts = {
@@ -356,16 +369,24 @@ const acts = {
     if (!n) return toast('In der Zwischenablage stehen keine Schritte. Tippe zuerst auf „Aus Health holen“.');
     mutate(() => { for (const k in got) edit(k).steps = got[k]; }, n > 1 ? `Schritte für ${n} Tage übernommen` : 'Schritte gespeichert');
   },
-  help: () => {
-    const url = new URL('Schritte.shortcut', location.href).href;
-    sheet('Schritte aus Health', `<ol><li>Lade den fertigen Kurzbefehl. Er öffnet sich in Safari, dort auf „Laden“ tippen.</li>
-      <li>Tippe in Safari auf das Download-Symbol und dann auf „Schritte“. Die App Kurzbefehle öffnet sich, dort „Kurzbefehl hinzufügen“ wählen.</li>
+  help: async () => {
+    sheet('Schritte aus Health', `<ol><li>Tippe auf „Kurzbefehl laden“ und wähle „In Dateien sichern“.</li>
+      <li>Öffne die App „Dateien“ und tippe auf „Schritte“. Die App Kurzbefehle öffnet sich, dort „Kurzbefehl hinzufügen“ wählen.</li>
       <li>Starte ihn einmal und erlaube den Zugriff auf Health und die Zwischenablage.</li></ol>
-      <div class="acts"><a class="btn main" href="x-safari-${esc(url)}">Kurzbefehl laden</a><button class="btn" data-act="copyUrl">Adresse kopieren</button></div>
-      <p class="dim" style="margin-top:14px">Falls sich nichts öffnet, kopiere die Adresse und füge sie in Safari ein. Der Kurzbefehl muss „Schritte“ heißen.</p>
+      <div class="acts"><button class="btn main" data-act="shortcut" disabled>Kurzbefehl laden</button></div>
+      <p class="dim" style="margin-top:14px">Der Kurzbefehl muss „Schritte“ heißen. Steht er schon in deiner App Kurzbefehle, brauchst du ihn nicht zu laden.</p>
       <h3>Danach jedes Mal</h3><p>„Aus Health holen“ antippen, zurück zu Trackeat, „Einfügen“ antippen. Alle Tage der letzten zwei Wochen werden übernommen und überschreiben von Hand eingetippte Schritte.</p>`);
+    // Vorab laden, weil das iPhone den Teilen-Dialog nur direkt nach einem Tipp erlaubt
+    try {
+      const r = await fetch('Schritte.shortcut');
+      if (!r.ok) throw Error(r.status);
+      shortcut = new File([await r.blob()], 'Schritte.shortcut', { type: 'application/octet-stream' });
+      const b = $('#sheet [data-act=shortcut]');
+      if (b) b.disabled = false;
+    } catch { toast('Der Kurzbefehl konnte nicht geladen werden. Prüfe deine Internetverbindung.'); }
   },
-  copyUrl: () => copy(new URL('Schritte.shortcut', location.href).href),
+  shortcut: () => sendFile(shortcut),
+  update: () => update(true),
   copy: () => copy($('#msg').textContent),
   share: async () => {
     if (!navigator.share) return copy($('#msg').textContent);
@@ -384,14 +405,7 @@ const acts = {
   import: () => $('#file').click(),
   export: async () => {
     const file = new File([JSON.stringify({ ...S, backup: today })], `trackeat-${today}.json`, { type: 'application/json' });
-    if (navigator.canShare?.({ files: [file] })) {
-      try { await navigator.share({ files: [file] }); } catch (e) { return e.name === 'AbortError' || toast('Sichern hat nicht geklappt.'); }
-    } else {
-      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    }
-    mutate(() => { S.backup = today; });
+    if (await sendFile(file)) mutate(() => { S.backup = today; });
   },
 };
 const forms = {
@@ -451,6 +465,7 @@ addEventListener('storage', e => { if (e.key === KEY) { S = load(); render(); } 
 document.addEventListener('visibilitychange', () => {
   const now = dayKey();
   if (document.hidden) return stopCamera();
+  update();
   if (now === today) return;
   if (day === today) day = now;
   today = now;
@@ -462,4 +477,21 @@ addEventListener('resize', drawChart);
 render();
 if (localStorage.getItem(KEY + '-defekt') && !S.goals.kcal) toast('Gespeicherte Daten waren unlesbar. Bitte eine Sicherung wiederherstellen.');
 navigator.storage?.persist?.();
-navigator.serviceWorker?.register('sw.js');
+navigator.serviceWorker?.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+
+// Lädt eine neue Version vollständig, legt sie in den Zwischenspeicher und startet die App damit neu
+async function update(byHand) {
+  try {
+    const get = async f => { const r = await fetch(`${f}?neu=${Date.now()}`, { cache: 'no-store' }); if (!r.ok) throw Error(f); return r; };
+    const latest = (await (await get('version.txt')).text()).trim();
+    if (latest === VERSION) return byHand && toast('Du hast die neueste Version.');
+    if (!byHand && sessionStorage.getItem('update') === latest) return; // nur ein Versuch je Start
+    const files = ['./', 'app.js', 'logic.js', 'basics.js', 'style.css', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+    const got = await Promise.all(files.map(get)), cache = await caches.open('trackeat');
+    await Promise.all(files.map((f, i) => cache.put(new URL(f, location.href.split(/[?#]/)[0]).href, got[i])));
+    sessionStorage.setItem('update', latest);
+    // Nie mitten in einer Eingabe neu laden, dann gilt die neue Version ab dem nächsten Start
+    if (byHand || (!$('#sheet').open && !document.activeElement?.matches('input'))) location.reload();
+  } catch { if (byHand) toast('Aktualisieren hat nicht geklappt. Prüfe deine Internetverbindung.'); }
+}
+update();
